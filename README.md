@@ -23,10 +23,12 @@ Userscripts for [Violentmonkey](https://violentmonkey.github.io/) (Tampermonkey 
   | F | Fullscreen |
   | P | Picture-in-picture |
   | Ctrl/⌘+C | Copy a clean link to the reel or post (normal copy when text is selected) |
+  | C | Auto captions on or off |
   | ? | Show or hide help |
   | ↑ ↓ | Previous or next reel (Instagram's own keys, untouched) |
 
-- Speed and volume carry over to the next reel and are remembered after a reload. To turn this off, set `remember: false` in `CFG`.
+- Auto captions (C) transcribe the reel's audio with the browser's on-device speech recognition, so the audio never leaves your computer. They work on muted reels too. English only for now (Brave and Chrome ship on-device models for English); the language is `captionLang` in `CFG`. The first time you press C, the browser downloads its speech model.
+- Speed, volume and captions carry over to the next reel and are remembered after a reload. To turn this off, set `remember: false` in `CFG`.
 - Keys are ignored while you type, and while a share sheet or menu covers the video.
 - To change a shortcut, edit the `KEYS` list at the top of the script. The help screen updates to match.
 

@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Instagram Reels Arrow-Key Seek
 // @namespace    https://github.com/jlucsx/userscripts
-// @version      2.2.0
-// @description  Custom player for Instagram reels and videos: seek bar, keyboard controls (seek, frame step, speed, volume, mute, fullscreen, PiP) and Ctrl+C to copy the video link. Press ? to show or hide help.
+// @version      2.3.0
+// @description  Custom player for Instagram reels and videos: seek bar, keyboard controls (seek, frame step, speed, volume, mute, fullscreen, PiP) and Ctrl+C to copy the video link, C for on-device auto captions. Press ? to show or hide help.
 // @match        https://www.instagram.com/*
 // @run-at       document-start
 // @noframes
@@ -47,6 +47,7 @@
     fullscreen: ['f'],
     pip: ['p'],
     copyLink: ['C-c'],
+    captions: ['c'],
     help: ['?'],
     // The n-th key jumps to n × 10% of the video.
     jumpToPercent: ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'],
@@ -62,7 +63,12 @@
     volumeStep: 0.05,
     rates: Object.freeze([0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3]),
     barHeight: 18, // seek bar hit area (px); the visible line is 3px, 6px on hover
-    remember: true, // keep speed and volume across reloads (localStorage on instagram.com)
+    remember: true, // keep speed, volume and captions across reloads (localStorage on instagram.com)
+    // Auto captions transcribe the video's audio with the browser's speech
+    // recognition. On-device only by default: audio never leaves the computer.
+    // Brave and Chrome currently ship on-device models for English.
+    captionLang: 'en-US',
+    captionsOnDeviceOnly: true,
   });
 
   const STORE_KEY = 'jlucsx.instagramReelsPlayer';
@@ -102,7 +108,7 @@
   // ───────────────────────── settings ─────────────────────────
 
   const loadSettings = () => {
-    const defaults = { rate: 1, volume: null };
+    const defaults = { rate: 1, volume: null, captions: false };
     if (!CFG.remember) return defaults;
     try {
       const raw = JSON.parse(localStorage.getItem(STORE_KEY) || '{}') || {};
@@ -110,6 +116,7 @@
         rate: CFG.rates.includes(raw.rate) ? raw.rate : 1,
         volume:
           typeof raw.volume === 'number' && raw.volume >= 0 && raw.volume <= 1 ? raw.volume : null,
+        captions: raw.captions === true,
       };
     } catch {
       return defaults;
@@ -122,7 +129,10 @@
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
       try {
-        localStorage.setItem(STORE_KEY, JSON.stringify({ rate, volume: volumeOverride }));
+        localStorage.setItem(
+          STORE_KEY,
+          JSON.stringify({ rate, volume: volumeOverride, captions: captions.isEnabled() })
+        );
       } catch {
         /* storage blocked or full */
       }
@@ -272,7 +282,7 @@
   // ───────────────────────── UI (closed shadow DOM) ─────────────────────────
 
   const ui = (() => {
-    let host, bar, track, buf, fill, knob, tip, toastEl, helpEl;
+    let host, bar, track, buf, fill, knob, tip, toastEl, helpEl, captionEl;
     let target = null;
     let shown = false;
     let covered = false;
@@ -291,6 +301,10 @@
     let helpOpen = false;
     let helpShown = false;
     let helpGeom = '';
+    let captionVideo = null;
+    let captionText = '';
+    let captionShown = false;
+    let captionGeom = '';
     let wheelTimer = 0;
 
     const div = (style, parent) => {
@@ -487,7 +501,27 @@
         },
         root
       );
-      // The toast is appended first, so move it above the help panel.
+      captionEl = div(
+        {
+          position: 'fixed',
+          left: '0',
+          top: '0',
+          maxWidth: '0px',
+          padding: '4px 10px',
+          borderRadius: '6px',
+          background: 'rgba(0,0,0,.78)',
+          color: '#fff',
+          font: '600 15px/1.4 system-ui, sans-serif',
+          textAlign: 'center',
+          whiteSpace: 'pre-wrap',
+          overflowWrap: 'anywhere',
+          opacity: '0',
+          transition: 'opacity .15s',
+          pointerEvents: 'none',
+        },
+        root
+      );
+      // The toast is appended first, so move it above the help panel and captions.
       root.appendChild(toastEl);
 
       bar.addEventListener('pointerenter', (e) => {
@@ -613,6 +647,43 @@
       helpEl.style.transform = `translate(${x}px, ${y}px) translateX(-50%)`;
     };
 
+    // Captions sit near the bottom of the captioned video, above the seek bar.
+    const placeCaption = () => {
+      const v = captionVideo;
+      const visible =
+        !!captionText &&
+        !!v &&
+        v.isConnected &&
+        !(v === target && covered) &&
+        !document.fullscreenElement &&
+        isWatchable(visibility(v));
+      if (visible !== captionShown) {
+        captionShown = visible;
+        captionEl.style.opacity = visible ? '1' : '0';
+      }
+      if (!visible) return;
+      const { r } = visibility(v);
+      const x = Math.round((Math.max(r.left, 0) + Math.min(r.right, innerWidth)) / 2);
+      const y = Math.round(Math.min(r.bottom, innerHeight) - 56);
+      const geom = `${x}|${y}|${r.width}`;
+      if (geom === captionGeom) return;
+      captionGeom = geom;
+      captionEl.style.maxWidth = `${Math.round(r.width * 0.9)}px`;
+      captionEl.style.transform = `translate(${x}px, ${y}px) translate(-50%, -100%)`;
+    };
+
+    const setCaption = (video, text) => {
+      if (!ensure()) return;
+      if (video !== captionVideo) captionGeom = '';
+      captionVideo = video;
+      if (text !== captionText) {
+        captionText = text;
+        captionEl.textContent = text;
+      }
+      placeCaption();
+      wake();
+    };
+
     const toggleHelp = (text) => {
       if (!ensure()) return;
       helpOpen = !helpOpen;
@@ -642,6 +713,7 @@
       }
       drawBar();
       if (helpOpen || helpShown) placeHelp();
+      if (captionText || captionShown) placeCaption();
       if (now < toastUntil) placeToast();
       else if (toastVideo) {
         toastVideo = null;
@@ -671,7 +743,7 @@
       wake(ms);
     };
 
-    return { wake, toast, toggleHelp };
+    return { wake, toast, toggleHelp, setCaption };
   })();
 
   // ───────────────────────── actions ─────────────────────────
@@ -811,6 +883,210 @@
     return !!s && !s.isCollapsed && s.toString().trim() !== '';
   };
 
+  // ───────────────────────── captions ─────────────────────────
+  //
+  // Live captions from the video's own audio (captureStream → SpeechRecognition).
+  // Captured audio doesn't depend on the player's mute or volume, so captions
+  // work on muted reels too.
+
+  const captions = (() => {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    const FATAL = new Set([
+      'not-allowed',
+      'service-not-allowed',
+      'language-not-supported',
+      'audio-capture',
+      'network',
+    ]);
+    const MAX_CHARS = 110; // about two lines
+    let enabled = false;
+    let preparing = false;
+    let rec = null;
+    let recVideo = null;
+    let stream = null;
+    let finalText = '';
+    let clearTimer = 0;
+    let restartTimer = 0;
+    let restarts = 0;
+
+    const options = () => ({ langs: [CFG.captionLang], processLocally: CFG.captionsOnDeviceOnly });
+
+    // Last ~two lines, cut at a word boundary.
+    const tail = (text) => {
+      if (text.length <= MAX_CHARS) return text;
+      const cut = text.slice(-MAX_CHARS);
+      const space = cut.indexOf(' ');
+      return space > 0 && space < 20 ? cut.slice(space + 1) : cut;
+    };
+
+    const render = (interim) => {
+      ui.setCaption(recVideo, tail(`${finalText} ${interim}`.trim()));
+      clearTimeout(clearTimer);
+      clearTimer = setTimeout(() => {
+        finalText = '';
+        ui.setCaption(recVideo, '');
+      }, 3500);
+    };
+
+    const stopRecognizer = () => {
+      clearTimeout(restartTimer);
+      if (!rec) return;
+      rec.onresult = rec.onerror = rec.onend = null;
+      try {
+        rec.abort();
+      } catch {
+        /* already stopped */
+      }
+      rec = null;
+    };
+
+    const stop = () => {
+      stopRecognizer();
+      clearTimeout(clearTimer);
+      stream?.getTracks().forEach((t) => t.stop());
+      stream = null;
+      recVideo = null;
+      finalText = '';
+      ui.setCaption(null, '');
+    };
+
+    const disable = (video, message) => {
+      enabled = false;
+      stop();
+      saveSettings();
+      if (message && video) ui.toast(video, message, 2500);
+    };
+
+    const listen = (video) => {
+      if (!enabled || !video?.isConnected) return;
+      if (video !== recVideo || !stream) {
+        stop();
+        try {
+          stream = video.captureStream();
+        } catch {
+          disable(video, 'Captions unavailable for this video');
+          return;
+        }
+        recVideo = video;
+        restarts = 0;
+      }
+      stopRecognizer();
+      const audio = stream.getAudioTracks().find((t) => t.readyState === 'live');
+      if (!audio) {
+        // The audio track appears once the player has buffered audio.
+        const s = stream;
+        s.addEventListener(
+          'addtrack',
+          () => s === stream && enabled && recVideo === video && !rec && listen(video),
+          { once: true }
+        );
+        return;
+      }
+
+      const r = new SR();
+      r.lang = CFG.captionLang;
+      r.continuous = true;
+      r.interimResults = true;
+      if ('processLocally' in r) r.processLocally = CFG.captionsOnDeviceOnly;
+      r.onresult = (e) => {
+        restarts = 0;
+        let interim = '';
+        for (let i = e.resultIndex; i < e.results.length; i++) {
+          const res = e.results[i];
+          const said = res[0].transcript.trim();
+          if (res.isFinal) finalText = tail(`${finalText} ${said}`.trim());
+          else interim += ` ${said}`;
+        }
+        render(interim.trim());
+      };
+      r.onerror = (e) => {
+        if (FATAL.has(e.error)) disable(recVideo, `Captions stopped (${e.error})`);
+      };
+      // Continuous recognition still ends now and then (silence, time limits):
+      // restart it while the video keeps playing.
+      r.onend = () => {
+        if (rec !== r) return;
+        rec = null;
+        if (enabled && recVideo === video && !video.paused && restarts++ < 30) {
+          restartTimer = setTimeout(() => !rec && listen(video), 250);
+        }
+      };
+      rec = r;
+      try {
+        r.start(audio);
+      } catch {
+        rec = null;
+        disable(video, 'Captions unavailable in this browser');
+      }
+    };
+
+    // Model check/download. install() needs the key press's user activation.
+    const prepare = async (video) => {
+      if (!CFG.captionsOnDeviceOnly) return true;
+      if (typeof SR.available !== 'function') return false; // can't guarantee on-device
+      const status = await SR.available(options());
+      if (status === 'available') return true;
+      if (status !== 'downloadable' && status !== 'downloading') return false;
+      ui.toast(video, 'Downloading the speech model…', 8000);
+      return SR.install(options());
+    };
+
+    const toggle = async (video) => {
+      if (preparing) return;
+      if (enabled) {
+        disable();
+        ui.toast(video, 'Captions off');
+        return;
+      }
+      if (typeof SR !== 'function') {
+        ui.toast(video, 'Captions: no speech recognition in this browser', 2500);
+        return;
+      }
+      preparing = true;
+      let ok = false;
+      try {
+        ok = await prepare(video);
+      } catch {
+        ok = false;
+      }
+      preparing = false;
+      if (!ok) {
+        ui.toast(video, `Captions: no on-device speech model for ${CFG.captionLang}`, 3000);
+        return;
+      }
+      enabled = true;
+      saveSettings();
+      ui.toast(video, 'Captions on');
+      listen(getActiveVideo() || video);
+    };
+
+    // Called when a video starts playing: caption whatever is being watched.
+    const follow = (video) => {
+      if (enabled && (video !== recVideo || !rec)) listen(video);
+    };
+
+    // Paused video: stop recognizing (nothing to hear); resumes on play.
+    const pause = (video) => {
+      if (video === recVideo) stopRecognizer();
+    };
+
+    // Turn captions back on after a reload if the model is already installed.
+    const restore = async () => {
+      if (typeof SR !== 'function') return;
+      try {
+        if (!CFG.captionsOnDeviceOnly || (await SR.available(options())) === 'available') {
+          enabled = true;
+          const v = getActiveVideo();
+          if (v && !v.paused) listen(v);
+        }
+      } catch {
+        /* leave off */
+      }
+    };
+
+    return { toggle, follow, pause, restore, isEnabled: () => enabled };
+  })();
+
   // ───────────────────────── help ─────────────────────────
 
   const KEY_NAMES = {
@@ -849,6 +1125,7 @@
       [['fullscreen'], 'fullscreen'],
       [['pip'], 'picture-in-picture'],
       [['copyLink'], 'copy link'],
+      [['captions'], 'auto captions (on-device)'],
       [['help'], 'show · hide this help'],
     ]
       .map(([names, label]) => [names.map(keysOf).filter(Boolean).join('  '), label])
@@ -905,6 +1182,7 @@
     fullscreen: [toggleFullscreen, false],
     pip: [togglePip, false],
     copyLink: [copyLink, false],
+    captions: [(v) => captions.toggle(v), false],
     help: [() => ui.toggleHelp(buildHelp()), false],
   };
 
@@ -990,10 +1268,12 @@
       applyRate(current);
       applyVolume(current);
       measureFps(current);
+      captions.follow(current);
       ui.wake();
     },
     true
   );
+  document.addEventListener('pause', (e) => isVideo(e.target) && captions.pause(e.target), true);
   for (const type of ['pause', 'seeked', 'loadedmetadata', 'durationchange']) {
     document.addEventListener(type, (e) => isVideo(e.target) && ui.wake(), true);
   }
@@ -1037,4 +1317,6 @@
   document.addEventListener('scroll', wakeUi, { capture: true, passive: true });
   window.addEventListener('resize', wakeUi, { passive: true });
   document.addEventListener('visibilitychange', wakeUi);
+
+  if (saved.captions) captions.restore();
 })();
