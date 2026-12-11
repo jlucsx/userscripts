@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Instagram Reels Arrow-Key Seek
 // @namespace    https://github.com/jlucsx/userscripts
-// @version      2.3.0
-// @description  Custom player for Instagram reels and videos: seek bar, keyboard controls (seek, frame step, speed, volume, mute, fullscreen, PiP) and Ctrl+C to copy the video link, C for on-device auto captions. Press ? to show or hide help.
+// @version      2.5.0
+// @description  Custom player for Instagram reels and videos: seek bar, keyboard controls (seek, frame step, speed, volume, mute, fullscreen, theater, PiP) and Ctrl+C to copy the video link, C for on-device auto captions. Press ? to show or hide help.
 // @match        https://www.instagram.com/*
 // @run-at       document-start
 // @noframes
@@ -22,7 +22,7 @@
   // Key ids: optional modifiers in this order — 'C-' (Ctrl or ⌘), 'A-' (Alt),
   // 'S-' (Shift) — then one of:
   //   a lowercase letter ('k'), a digit ('5'),
-  //   ArrowLeft ArrowRight ArrowUp ArrowDown Space Home End Comma Period,
+  //   ArrowLeft ArrowRight ArrowUp ArrowDown Space Home End Comma Period Escape,
   //   or any other character exactly as typed ('?'; Shift is implied).
   // Plain ↑/↓ are left to Instagram (previous/next reel). ←/→ are left to
   // Instagram inside feed carousels (previous/next slide).
@@ -45,6 +45,8 @@
     toEnd: ['End'],
     mute: ['m'],
     fullscreen: ['f'],
+    theater: ['S-f'], // grow from normal size towards fullscreen, then back
+    closeTheater: ['Escape'],
     pip: ['p'],
     copyLink: ['C-c'],
     captions: ['c'],
@@ -67,6 +69,9 @@
     // Auto captions transcribe the video's audio with the browser's speech
     // recognition. On-device only by default: audio never leaves the computer.
     // Brave and Chrome currently ship on-device models for English.
+    // Shift+F sizes, from Instagram's normal player (0) to fullscreen (1): each
+    // step grows the video by that fraction of the gap. 1 = real fullscreen.
+    theaterSteps: Object.freeze([0.25, 0.5, 0.75, 1]),
     captionLang: 'en-US',
     captionsOnDeviceOnly: true,
   });
@@ -283,6 +288,7 @@
 
   const ui = (() => {
     let host, bar, track, buf, fill, knob, tip, toastEl, helpEl, captionEl;
+    let theaterEl, canvas, paint2d;
     let target = null;
     let shown = false;
     let covered = false;
@@ -305,6 +311,14 @@
     let captionText = '';
     let captionShown = false;
     let captionGeom = '';
+    let theaterStep = -1; // index into CFG.theaterSteps; -1 = off
+    let theaterVideo = null;
+    let theaterRect = null;
+    let theaterGeom = '';
+    let paintVideo = null;
+    let paintReq = 0;
+    let lastWheelScroll = 0;
+    const hooks = { canvasClick: null, closed: null };
     let wheelTimer = 0;
 
     const div = (style, parent) => {
@@ -524,6 +538,52 @@
       // The toast is appended first, so move it above the help panel and captions.
       root.appendChild(toastEl);
 
+      // Theater: a dimmed layer with the video painted on a canvas. Instagram's
+      // <video> stays where it is (React owns it); only its frames are copied.
+      theaterEl = document.createElement('div');
+      Object.assign(theaterEl.style, {
+        position: 'fixed',
+        inset: '0',
+        display: 'none',
+        background: 'rgba(0,0,0,.9)',
+        pointerEvents: 'auto',
+        cursor: 'zoom-out',
+      });
+      canvas = document.createElement('canvas');
+      Object.assign(canvas.style, { position: 'absolute', background: '#000', cursor: 'pointer' });
+      paint2d = canvas.getContext('2d', { alpha: false });
+      theaterEl.appendChild(canvas);
+      root.prepend(theaterEl); // below the seek bar, captions, help and toast
+
+      // Click the video: play/pause. Click outside it: close.
+      theaterEl.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (!e.isTrusted || !theaterVideo) return;
+        if (e.target === canvas) hooks.canvasClick?.(theaterVideo);
+        else {
+          const v = theaterVideo;
+          closeTheater();
+          hooks.closed?.(v);
+        }
+      });
+      for (const type of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'dblclick', 'contextmenu']) {
+        theaterEl.addEventListener(type, (e) => e.stopPropagation());
+      }
+      // Wheel: one reel per gesture (the theater follows the new reel).
+      theaterEl.addEventListener(
+        'wheel',
+        (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const now = performance.now();
+          const gap = now - lastWheelScroll;
+          if (gap < 700 || !theaterVideo || !e.deltaY) return;
+          lastWheelScroll = now;
+          scrollerOf(theaterVideo).scrollBy({ top: Math.sign(e.deltaY) * 100 });
+        },
+        { passive: false }
+      );
+
       bar.addEventListener('pointerenter', (e) => {
         setHover(true);
         showTip(e);
@@ -591,9 +651,8 @@
     const drawBar = () => {
       const v = dragVideo || target;
       if (!v || covered || document.fullscreenElement || !hasDuration(v)) return hide();
-      const vis = visibility(v);
-      if (!isWatchable(vis)) return hide();
-      const { r } = vis;
+      const { r, watchable } = frameOf(v);
+      if (!watchable) return hide();
 
       const bottom = Math.min(r.bottom, innerHeight);
       const geom = `${r.left}|${bottom}|${r.width}`;
@@ -619,13 +678,143 @@
     // Keeps the toast centred on its video while the page scrolls.
     const placeToast = () => {
       if (!toastVideo) return;
-      const { r } = visibility(toastVideo);
+      const { r } = frameOf(toastVideo);
       const x = Math.round((Math.max(r.left, 0) + Math.min(r.right, innerWidth)) / 2);
       const y = Math.round((Math.max(r.top, 0) + Math.min(r.bottom, innerHeight)) / 2);
       const geom = `${x}|${y}`;
       if (geom === toastGeom) return;
       toastGeom = geom;
       toastEl.style.transform = `translate(${x}px, ${y}px) translate(-50%, -50%)`;
+    };
+
+    // ── theater ──
+    const theaterOn = () => theaterStep >= 0;
+
+    // Where a video is drawn: the theater canvas, or the <video> itself.
+    const frameOf = (v) => {
+      if (theaterOn() && v === theaterVideo && theaterRect && !document.fullscreenElement) {
+        return { r: theaterRect, watchable: true };
+      }
+      const vis = visibility(v);
+      return { r: vis.r, watchable: isWatchable(vis) };
+    };
+
+    const resetGeoms = () => {
+      lastGeom = '';
+      helpGeom = '';
+      captionGeom = '';
+      toastGeom = '';
+    };
+
+    // Same framing as Instagram's player (object-fit: cover crops to fill;
+    // contain letterboxes).
+    let theaterFit = 'cover';
+    const paintTheater = () => {
+      const v = theaterVideo;
+      if (!v || v.readyState < 2 || !v.videoWidth) return;
+      const cw = canvas.width;
+      const ch = canvas.height;
+      const vw = v.videoWidth;
+      const vh = v.videoHeight;
+      if (theaterFit === 'fill') {
+        paint2d.drawImage(v, 0, 0, cw, ch);
+      } else if (theaterFit === 'contain' || theaterFit === 'scale-down') {
+        const k = Math.min(cw / vw, ch / vh);
+        const w = vw * k;
+        const h = vh * k;
+        paint2d.fillRect(0, 0, cw, ch);
+        paint2d.drawImage(v, (cw - w) / 2, (ch - h) / 2, w, h);
+      } else {
+        const k = Math.max(cw / vw, ch / vh);
+        const sw = cw / k;
+        const sh = ch / k;
+        paint2d.drawImage(v, (vw - sw) / 2, (vh - sh) / 2, sw, sh, 0, 0, cw, ch);
+      }
+    };
+
+    // Grow from the player's own box (t = 0) to the whole window (t = 1).
+    const layoutTheater = () => {
+      const t = CFG.theaterSteps[theaterStep];
+      const n = theaterVideo.getBoundingClientRect();
+      const lerp = (a, b) => a + (b - a) * t;
+      const left = Math.round(lerp(n.left, 0));
+      const top = Math.round(lerp(n.top, 0));
+      const w = Math.max(1, Math.round(lerp(n.width, innerWidth)));
+      const h = Math.max(1, Math.round(lerp(n.height, innerHeight)));
+      const geom = `${w}|${h}|${left}|${top}`;
+      if (geom === theaterGeom) return;
+      theaterGeom = geom;
+      theaterRect = { left, top, width: w, height: h, right: left + w, bottom: top + h };
+      Object.assign(canvas.style, {
+        left: `${left}px`,
+        top: `${top}px`,
+        width: `${w}px`,
+        height: `${h}px`,
+      });
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width = Math.min(4096, Math.round(w * dpr)); // resizing clears the canvas…
+      canvas.height = Math.min(4096, Math.round(h * dpr));
+      paintTheater(); // …so repaint right away
+      resetGeoms();
+    };
+
+    // Copy each new video frame (requestVideoFrameCallback: no wasted paints).
+    const stopPainting = () => {
+      if (!paintReq) return;
+      if (typeof paintVideo?.cancelVideoFrameCallback === 'function') {
+        paintVideo.cancelVideoFrameCallback(paintReq);
+      } else {
+        cancelAnimationFrame(paintReq);
+      }
+      paintReq = 0;
+      paintVideo = null;
+    };
+
+    const startPainting = () => {
+      stopPainting();
+      const v = theaterVideo;
+      if (!v) return;
+      const perFrame = typeof v.requestVideoFrameCallback === 'function';
+      const next = (cb) => (perFrame ? v.requestVideoFrameCallback(cb) : requestAnimationFrame(cb));
+      const onFrame = () => {
+        if (theaterVideo !== v) return;
+        paintTheater();
+        paintReq = next(onFrame);
+      };
+      paintVideo = v;
+      paintReq = next(onFrame);
+    };
+
+    const showTheater = (v) => {
+      theaterEl.style.display = 'block';
+      if (v !== theaterVideo) {
+        theaterVideo = v;
+        theaterFit = getComputedStyle(v).objectFit || 'cover';
+        theaterGeom = '';
+        startPainting();
+      } else if (!paintReq) {
+        startPainting();
+      }
+      layoutTheater();
+    };
+
+    const closeTheater = () => {
+      theaterStep = -1;
+      stopPainting();
+      theaterVideo = null;
+      theaterRect = null;
+      theaterGeom = '';
+      if (theaterEl) theaterEl.style.display = 'none';
+      resetGeoms();
+      wake();
+    };
+
+    const setTheater = (v, step) => {
+      if (!ensure()) return;
+      theaterStep = step;
+      theaterGeom = '';
+      showTheater(v);
+      wake();
     };
 
     // The help panel stays open until toggled off and sits at the top of the
@@ -638,7 +827,7 @@
         helpEl.style.opacity = visible ? '1' : '0';
       }
       if (!visible) return;
-      const { r } = visibility(v);
+      const { r } = frameOf(v);
       const x = Math.round((Math.max(r.left, 0) + Math.min(r.right, innerWidth)) / 2);
       const y = Math.round(Math.max(r.top, 0) + 16);
       const geom = `${x}|${y}`;
@@ -656,13 +845,13 @@
         v.isConnected &&
         !(v === target && covered) &&
         !document.fullscreenElement &&
-        isWatchable(visibility(v));
+        frameOf(v).watchable;
       if (visible !== captionShown) {
         captionShown = visible;
         captionEl.style.opacity = visible ? '1' : '0';
       }
       if (!visible) return;
-      const { r } = visibility(v);
+      const { r } = frameOf(v);
       const x = Math.round((Math.max(r.left, 0) + Math.min(r.right, innerWidth)) / 2);
       const y = Math.round(Math.min(r.bottom, innerHeight) - 56);
       const geom = `${x}|${y}|${r.width}`;
@@ -711,6 +900,15 @@
         covered = !!target && coveredByDialog(target);
         drawBuffered();
       }
+      if (theaterOn()) {
+        if (!target) closeTheater(); // left the videos (profile, explore…)
+        else if (document.fullscreenElement) theaterEl.style.display = 'none';
+        else {
+          if (target !== theaterVideo) theaterGeom = ''; // next reel: follow it
+          showTheater(target);
+          if (target.paused) paintTheater(); // seeks while paused
+        }
+      }
       drawBar();
       if (helpOpen || helpShown) placeHelp();
       if (captionText || captionShown) placeCaption();
@@ -719,7 +917,8 @@
         toastVideo = null;
         toastEl.style.opacity = '0';
       }
-      if (dragging || now < awakeUntil || now < toastUntil || (target && !target.paused)) {
+      // (!rafId: something above may already have called wake() this frame)
+      if (!rafId && (dragging || now < awakeUntil || now < toastUntil || (target && !target.paused))) {
         rafId = requestAnimationFrame(frame);
       }
     };
@@ -743,7 +942,17 @@
       wake(ms);
     };
 
-    return { wake, toast, toggleHelp, setCaption };
+    return {
+      wake,
+      toast,
+      toggleHelp,
+      setCaption,
+      setTheater,
+      closeTheater,
+      theaterOn,
+      theaterStep: () => theaterStep,
+      hooks,
+    };
   })();
 
   // ───────────────────────── actions ─────────────────────────
@@ -814,17 +1023,46 @@
     ui.toast(v, `Speed ${rate}×`);
   };
 
-  const toggleFullscreen = (v) => {
-    if (document.fullscreenElement) {
-      document.exitFullscreen().catch(() => {});
-      return;
-    }
+  const enterFullscreen = (v) => {
     v.requestFullscreen()
       .then(() => {
         fsVideo = v;
         v.controls = true; // native controls while fullscreen
       })
       .catch(() => ui.toast(v, 'Fullscreen unavailable'));
+  };
+
+  const toggleFullscreen = (v) => {
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    else enterFullscreen(v);
+  };
+
+  // Shift+F: normal (1×) → 1.25× → 1.5× → 1.75× → fullscreen (2×) → normal.
+  const theater = (v) => {
+    const back = () => {
+      ui.closeTheater();
+      ui.toast(v, 'Normal size');
+    };
+    if (document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {});
+      back();
+      return;
+    }
+    const next = ui.theaterStep() + 1;
+    if (next >= CFG.theaterSteps.length) return back();
+    const t = CFG.theaterSteps[next];
+    if (t >= 1) {
+      ui.closeTheater();
+      enterFullscreen(v);
+      return;
+    }
+    ui.setTheater(v, next);
+    ui.toast(v, `Size ${1 + t}×`);
+  };
+
+  const closeTheater = (v) => {
+    ui.closeTheater();
+    ui.toast(v, 'Normal size');
   };
 
   const togglePip = (v) => {
@@ -1090,6 +1328,7 @@
   // ───────────────────────── help ─────────────────────────
 
   const KEY_NAMES = {
+    Escape: 'Esc',
     ArrowLeft: '←',
     ArrowRight: '→',
     ArrowUp: '↑',
@@ -1123,6 +1362,11 @@
       [['volumeDown', 'volumeUp'], 'volume'],
       [['mute'], 'mute'],
       [['fullscreen'], 'fullscreen'],
+      [
+        ['theater'],
+        `bigger: ${CFG.theaterSteps.map((x) => (x >= 1 ? 'fullscreen' : `${1 + x}×`)).join(' → ')} → normal`,
+      ],
+      [['closeTheater'], 'back to normal size'],
       [['pip'], 'picture-in-picture'],
       [['copyLink'], 'copy link'],
       [['captions'], 'auto captions (on-device)'],
@@ -1148,7 +1392,7 @@
     else if (code.startsWith('Key')) name = code.slice(3).toLowerCase();
     else if (code.startsWith('Digit')) name = code.slice(5);
     else if (/^Numpad\d$/.test(code)) name = code.slice(6);
-    else if (/^(Arrow(Left|Right|Up|Down)|Space|Home|End|Comma|Period)$/.test(code)) name = code;
+    else if (/^(Arrow(Left|Right|Up|Down)|Space|Home|End|Comma|Period|Escape)$/.test(code)) name = code;
     else {
       name = key; // '?' etc.: Shift is already part of the character
       shiftCounts = false;
@@ -1180,19 +1424,24 @@
     toEnd: [(v) => seekTo(v, Infinity, 'End'), false],
     mute: [toggleMute, false],
     fullscreen: [toggleFullscreen, false],
+    theater: [theater, false],
+    closeTheater: [closeTheater, false, () => ui.theaterOn()], // Esc only while the theater is open
     pip: [togglePip, false],
     copyLink: [copyLink, false],
     captions: [(v) => captions.toggle(v), false],
     help: [() => ui.toggleHelp(buildHelp()), false],
   };
 
+  ui.hooks.canvasClick = togglePlay;
+  ui.hooks.closed = (v) => ui.toast(v, 'Normal size');
+
   const ACTIONS = new Map();
-  const bind = (id, run, repeat, name) => {
+  const bind = (id, run, repeat, name, when = null) => {
     if (ACTIONS.has(id)) console.warn(`[Instagram Reels player] "${id}" is bound twice; using ${name}`);
-    ACTIONS.set(id, { run, repeat });
+    ACTIONS.set(id, { run, repeat, when });
   };
-  for (const [name, [run, repeat]] of Object.entries(HANDLERS)) {
-    for (const id of KEYS[name] || []) bind(id, run, repeat, name);
+  for (const [name, [run, repeat, when]] of Object.entries(HANDLERS)) {
+    for (const id of KEYS[name] || []) bind(id, run, repeat, name, when);
   }
   (KEYS.jumpToPercent || []).forEach((id, n) =>
     bind(
@@ -1223,6 +1472,7 @@
       const id = keyId(e);
       const action = ACTIONS.get(id);
       if (!action) return;
+      if (action.when && !action.when()) return; // e.g. Esc with no theater open
       if (id === 'C-c' && hasTextSelection()) return; // normal copy
 
       const video = getActiveVideo();
