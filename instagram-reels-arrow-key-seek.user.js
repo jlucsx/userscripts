@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Instagram Reels Arrow-Key Seek
 // @namespace    https://github.com/jlucsx/userscripts
-// @version      2.5.0
+// @version      2.6.0
 // @description  Custom player for Instagram reels and videos: seek bar, keyboard controls (seek, frame step, speed, volume, mute, fullscreen, theater, PiP) and Ctrl+C to copy the video link, C for on-device auto captions. Press ? to show or hide help.
 // @match        https://www.instagram.com/*
 // @run-at       document-start
@@ -71,6 +71,7 @@
     // Brave and Chrome currently ship on-device models for English.
     // Shift+F sizes, from Instagram's normal player (0) to fullscreen (1): each
     // step grows the video by that fraction of the gap. 1 = real fullscreen.
+    // Enlarged and fullscreen video is always shown whole (letterboxed, never cropped).
     theaterSteps: Object.freeze([0.25, 0.5, 0.75, 1]),
     captionLang: 'en-US',
     captionsOnDeviceOnly: true,
@@ -706,41 +707,35 @@
       toastGeom = '';
     };
 
-    // Same framing as Instagram's player (object-fit: cover crops to fill;
-    // contain letterboxes).
-    let theaterFit = 'cover';
+    // Always the whole frame. The canvas already has the video's shape; the
+    // letterbox only absorbs rounding.
     const paintTheater = () => {
       const v = theaterVideo;
       if (!v || v.readyState < 2 || !v.videoWidth) return;
       const cw = canvas.width;
       const ch = canvas.height;
-      const vw = v.videoWidth;
-      const vh = v.videoHeight;
-      if (theaterFit === 'fill') {
-        paint2d.drawImage(v, 0, 0, cw, ch);
-      } else if (theaterFit === 'contain' || theaterFit === 'scale-down') {
-        const k = Math.min(cw / vw, ch / vh);
-        const w = vw * k;
-        const h = vh * k;
-        paint2d.fillRect(0, 0, cw, ch);
-        paint2d.drawImage(v, (cw - w) / 2, (ch - h) / 2, w, h);
-      } else {
-        const k = Math.max(cw / vw, ch / vh);
-        const sw = cw / k;
-        const sh = ch / k;
-        paint2d.drawImage(v, (vw - sw) / 2, (vh - sh) / 2, sw, sh, 0, 0, cw, ch);
-      }
+      const k = Math.min(cw / v.videoWidth, ch / v.videoHeight);
+      const w = v.videoWidth * k;
+      const h = v.videoHeight * k;
+      paint2d.fillRect(0, 0, cw, ch);
+      paint2d.drawImage(v, (cw - w) / 2, (ch - h) / 2, w, h);
     };
 
-    // Grow from the player's own box (t = 0) to the whole window (t = 1).
+    // The whole frame, scaled from "fits the player's box" (t = 0) to "fits the
+    // window" (t = 1), moving from the player's centre to the window's centre.
     const layoutTheater = () => {
       const t = CFG.theaterSteps[theaterStep];
-      const n = theaterVideo.getBoundingClientRect();
+      const v = theaterVideo;
+      const n = v.getBoundingClientRect();
+      const vw = v.videoWidth || n.width || 9;
+      const vh = v.videoHeight || n.height || 16;
       const lerp = (a, b) => a + (b - a) * t;
-      const left = Math.round(lerp(n.left, 0));
-      const top = Math.round(lerp(n.top, 0));
-      const w = Math.max(1, Math.round(lerp(n.width, innerWidth)));
-      const h = Math.max(1, Math.round(lerp(n.height, innerHeight)));
+      const fit = (bw, bh) => Math.min(bw / vw, bh / vh);
+      const k = Math.max(fit(n.width, n.height), lerp(fit(n.width, n.height), fit(innerWidth, innerHeight)));
+      const w = Math.max(1, Math.round(vw * k));
+      const h = Math.max(1, Math.round(vh * k));
+      const left = Math.round(lerp(n.left + n.width / 2, innerWidth / 2) - w / 2);
+      const top = Math.round(lerp(n.top + n.height / 2, innerHeight / 2) - h / 2);
       const geom = `${w}|${h}|${left}|${top}`;
       if (geom === theaterGeom) return;
       theaterGeom = geom;
@@ -789,7 +784,6 @@
       theaterEl.style.display = 'block';
       if (v !== theaterVideo) {
         theaterVideo = v;
-        theaterFit = getComputedStyle(v).objectFit || 'cover';
         theaterGeom = '';
         startPainting();
       } else if (!paintReq) {
@@ -1023,10 +1017,15 @@
     ui.toast(v, `Speed ${rate}×`);
   };
 
+  // Instagram styles its <video> with object-fit: cover, which also crops in
+  // fullscreen. Override it inline while fullscreen and restore it after.
+  let fsFit = null;
   const enterFullscreen = (v) => {
     v.requestFullscreen()
       .then(() => {
         fsVideo = v;
+        fsFit = [v.style.getPropertyValue('object-fit'), v.style.getPropertyPriority('object-fit')];
+        v.style.setProperty('object-fit', 'contain', 'important');
         v.controls = true; // native controls while fullscreen
       })
       .catch(() => ui.toast(v, 'Fullscreen unavailable'));
@@ -1556,6 +1555,9 @@
     () => {
       if (fsVideo && document.fullscreenElement !== fsVideo) {
         fsVideo.controls = false;
+        if (fsFit?.[0]) fsVideo.style.setProperty('object-fit', fsFit[0], fsFit[1]);
+        else fsVideo.style.removeProperty('object-fit');
+        fsFit = null;
         fsVideo = null;
       }
       ui.wake();
