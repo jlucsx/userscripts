@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Instagram Reels Arrow-Key Seek
 // @namespace    https://github.com/jlucsx/userscripts
-// @version      2.8.0
+// @version      2.9.0
 // @description  Custom player for Instagram reels and videos: seek bar, keyboard controls (seek, previous/next story or slide, frame step, speed, volume, mute, fullscreen, theater, PiP) and Ctrl+C to copy the video link, C for on-device auto captions. Press ? to show or hide help.
 // @match        https://www.instagram.com/*
 // @run-at       document-start
@@ -24,8 +24,8 @@
   //   a lowercase letter ('k'), a digit ('5'),
   //   ArrowLeft ArrowRight ArrowUp ArrowDown Space Home End Comma Period Escape,
   //   or any other character exactly as typed ('?'; Shift is implied).
-  // Plain ↑/↓ are left to Instagram (previous/next reel). ←/→ are left to
-  // Instagram inside feed carousels (previous/next slide).
+  // Plain ↑/↓ are left to Instagram (previous/next reel). Carousel slides and
+  // stories change with Shift+←/→ (Instagram's own buttons).
 
   const KEYS = {
     togglePlay: ['Space', 'k'],
@@ -230,9 +230,16 @@
   };
 
   // Feed posts with several slides: Instagram uses ←/→ to change slides.
+  // Cached per element: a video doesn't move between carousels.
+  const carouselOf = new WeakMap();
   const inCarousel = (video) => {
-    const li = video.closest('article li');
-    return !!li && li.parentElement.childElementCount > 1;
+    let yes = carouselOf.get(video);
+    if (yes === undefined) {
+      const li = video.closest('li');
+      yes = !!li && li.parentElement?.tagName === 'UL' && li.parentElement.childElementCount > 1;
+      carouselOf.set(video, yes);
+    }
+    return yes;
   };
 
   // Nearest scrollable ancestor (Instagram scrolls reels inside a snap container).
@@ -380,7 +387,6 @@
     let lastGeom = '';
     let lastP = -1;
     let toastVideo = null;
-    let toastUntil = 0;
     let toastGeom = '';
     let helpOpen = false;
     let helpShown = false;
@@ -397,6 +403,14 @@
     let paintReq = 0;
     let lastWheelScroll = 0;
     const hooks = { canvasClick: null, closed: null };
+    let barWidth = 0;
+    let lastBuf = -1;
+    let lastPointerX = null; // for refreshing the hover time when the video changes
+    let toastTimer = 0;
+    let tickTimer = 0;
+    let progressVideo = null;
+    let progressReq = 0;
+    let memo = null; // frameOf() results for one pass: each video measured once
     let wheelTimer = 0;
 
     const div = (style, parent) => {
@@ -422,11 +436,17 @@
     };
 
     const showTip = (e) => {
+      lastPointerX = e.clientX;
       const v = dragVideo || target;
       if (!v || !hasDuration(v)) return;
       const { x, p } = pointerPos(e);
       tip.textContent = fmt(p * v.duration);
       tip.style.left = `${x}px`;
+    };
+
+    // The video under a still pointer changed (next reel): recompute the time.
+    const refreshTip = () => {
+      if (hover && lastPointerX !== null && shown) showTip({ clientX: lastPointerX });
     };
 
     const scrub = (e) => {
@@ -723,7 +743,10 @@
           break;
         }
       }
-      buf.style.transform = `scaleX(${clamp(end / v.duration, 0, 1)})`;
+      const f = Math.round(clamp(end / v.duration, 0, 1) * 1000) / 1000;
+      if (f === lastBuf) return;
+      lastBuf = f;
+      buf.style.transform = `scaleX(${f})`;
     };
 
     // Carousel slides animate sideways. Show the bar only once the video's slide
@@ -761,9 +784,12 @@
 
       const bottom = Math.min(r.bottom, innerHeight);
       const geom = `${r.left}|${bottom}|${r.width}`;
+      let moved = false;
       if (geom !== lastGeom) {
+        moved = lastGeom !== '';
         lastGeom = geom;
         lastP = -1;
+        barWidth = r.width;
         bar.style.width = `${r.width}px`;
         bar.style.transform = `translate(${r.left}px, ${bottom - CFG.barHeight}px)`;
       }
@@ -771,19 +797,49 @@
         shown = true;
         bar.style.display = 'block';
       }
+      drawProgress();
+      return moved;
+    };
 
+    // Progress only: no layout reads. Driven by new video frames while playing.
+    const drawProgress = () => {
+      const v = dragVideo || target;
+      if (!shown || !v || !hasDuration(v)) return;
       const p = clamp((dragging ? dragTime : v.currentTime) / v.duration, 0, 1);
-      if (p !== lastP) {
-        lastP = p;
-        fill.style.transform = `scaleX(${p})`;
-        if (hover || dragging) knob.style.transform = `translateX(${p * r.width - 6}px)`;
+      if (p === lastP) return;
+      lastP = p;
+      fill.style.transform = `scaleX(${p})`;
+      if (hover || dragging) knob.style.transform = `translateX(${p * barWidth - 6}px)`;
+    };
+
+    // One callback per presented video frame (~30/s), instead of every display
+    // frame (up to 180/s on high-refresh screens). Paused video: no callbacks.
+    const followProgress = (v) => {
+      if (v === progressVideo) return;
+      if (progressReq && typeof progressVideo?.cancelVideoFrameCallback === 'function') {
+        progressVideo.cancelVideoFrameCallback(progressReq);
       }
+      progressVideo = v;
+      progressReq = 0;
+      if (!v || typeof v.requestVideoFrameCallback !== 'function') return;
+      const onFrame = () => {
+        if (progressVideo !== v) return;
+        if (!rafId) drawProgress(); // the frame loop draws it when it's running
+        progressReq = v.requestVideoFrameCallback(onFrame);
+      };
+      progressReq = v.requestVideoFrameCallback(onFrame);
     };
 
     // Keeps the toast centred on its video while the page scrolls.
     const placeToast = () => {
       if (!toastVideo) return;
-      const { r } = frameOf(toastVideo);
+      const { r, watchable } = frameOf(toastVideo);
+      if (!watchable) {
+        // e.g. its carousel slide moved away: don't follow it off the post
+        toastVideo = null;
+        toastEl.style.opacity = '0';
+        return;
+      }
       const x = Math.round((Math.max(r.left, 0) + Math.min(r.right, innerWidth)) / 2);
       const y = Math.round((Math.max(r.top, 0) + Math.min(r.bottom, innerHeight)) / 2);
       const geom = `${x}|${y}`;
@@ -800,8 +856,12 @@
       if (theaterOn() && v === theaterVideo && theaterRect && !document.fullscreenElement) {
         return { r: theaterRect, watchable: true };
       }
+      const hit = memo?.get(v);
+      if (hit) return hit;
       const vis = visibility(v);
-      return { r: vis.r, watchable: isWatchable(vis) };
+      const res = { r: vis.r, watchable: isWatchable(vis) };
+      memo?.set(v, res);
+      return res;
     };
 
     const resetGeoms = () => {
@@ -968,7 +1028,6 @@
         captionEl.textContent = text;
       }
       placeCaption();
-      wake();
     };
 
     const toggleHelp = (text) => {
@@ -980,53 +1039,85 @@
       }
       lastSlow = 0; // make sure the target is fresh before placing
       placeHelp();
-      wake();
+      wake(0);
     };
 
-    // Runs every frame only while a video plays, the user drags, a toast is
-    // up, or shortly after scroll/resize/seek. Otherwise idle.
+    // Every 250ms: which video is being watched, is it covered, how much is
+    // buffered. Shared by the frame loop and the idle tick.
+    const slowWork = () => {
+      const next = getActiveVideo();
+      if (next !== target) {
+        target = next;
+        lastGeom = '';
+        lastBuf = -1;
+        if (target) measureFps(target);
+        followProgress(target);
+        refreshTip();
+      }
+      covered = !!target && coveredByDialog(target);
+      drawBuffered();
+    };
+
+    // While a video plays and nothing moves, a cheap check 4×/s replaces the
+    // frame loop: it re-picks the video, keeps overlays placed, and starts the
+    // frame loop only if something moved (a layout shift no event told us
+    // about). With nothing playing it stops; play/scroll/resize/seek restart it.
+    const tick = () => {
+      tickTimer = 0;
+      if (document.hidden) return; // visibilitychange restarts it
+      if (!rafId && ensure()) {
+        memo = new Map();
+        lastSlow = performance.now();
+        slowWork();
+        if (theaterOn()) theaterUpkeep();
+        const moved = drawBar();
+        if (helpOpen || helpShown) placeHelp();
+        if (captionText || captionShown) placeCaption();
+        memo = null;
+        if (moved) wake(400);
+      }
+      tickTimer = rafId || (target && !target.paused) ? setTimeout(tick, 250) : 0;
+    };
+
+    const theaterUpkeep = () => {
+      if (!target) closeTheater(); // left the videos (profile, explore…)
+      else if (document.fullscreenElement) theaterEl.style.display = 'none';
+      else {
+        if (target !== theaterVideo) theaterGeom = ''; // next reel: follow it
+        showTheater(target);
+        if (target.paused) paintTheater(); // seeks while paused
+      }
+    };
+
+    // Runs every display frame only while something moves (scroll, resize,
+    // slide change, drag) and briefly after interactions. Otherwise idle.
     const frame = (now) => {
       rafId = 0;
+      memo = new Map();
       if (now - lastSlow > 250) {
         lastSlow = now;
-        const next = getActiveVideo();
-        if (next !== target) {
-          target = next;
-          lastGeom = '';
-          if (target) measureFps(target);
-        }
-        covered = !!target && coveredByDialog(target);
-        drawBuffered();
+        slowWork();
       }
-      if (theaterOn()) {
-        if (!target) closeTheater(); // left the videos (profile, explore…)
-        else if (document.fullscreenElement) theaterEl.style.display = 'none';
-        else {
-          if (target !== theaterVideo) theaterGeom = ''; // next reel: follow it
-          showTheater(target);
-          if (target.paused) paintTheater(); // seeks while paused
-        }
-      }
+      if (theaterOn()) theaterUpkeep();
       drawBar();
       if (helpOpen || helpShown) placeHelp();
       if (captionText || captionShown) placeCaption();
-      if (now < toastUntil) placeToast();
-      else if (toastVideo) {
-        toastVideo = null;
-        toastEl.style.opacity = '0';
-      }
+      if (toastVideo) placeToast();
+      memo = null;
       // (!rafId: something above may already have called wake() this frame)
-      if (!rafId && (dragging || now < awakeUntil || now < toastUntil || (target && !target.paused))) {
+      if (!rafId && (dragging || now < awakeUntil)) {
         rafId = requestAnimationFrame(frame);
       }
     };
 
-    const wake = (ms = 1000) => {
+    // ms = how long to keep following motion; 0 = a single redraw.
+    const wake = (ms = 400) => {
       awakeUntil = Math.max(awakeUntil, performance.now() + ms);
       if (!rafId && !document.hidden && ensure()) {
         lastSlow = 0; // re-pick the target on the first frame
         rafId = requestAnimationFrame(frame);
       }
+      if (!tickTimer && !document.hidden) tickTimer = setTimeout(tick, 250);
     };
 
     const toast = (video, text, ms = 700) => {
@@ -1035,9 +1126,12 @@
       toastVideo = video;
       toastGeom = '';
       placeToast();
-      toastEl.style.opacity = '1';
-      toastUntil = performance.now() + ms;
-      wake(ms);
+      if (toastVideo) toastEl.style.opacity = '1';
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        toastVideo = null;
+        toastEl.style.opacity = '0';
+      }, ms);
     };
 
     return {
@@ -1059,7 +1153,7 @@
     if (!hasDuration(v)) return;
     v.currentTime = clamp(t, 0, Math.max(0, v.duration - 0.05));
     ui.toast(v, `${label ? `${label}  ` : ''}${fmt(v.currentTime)} / ${fmt(v.duration)}`);
-    ui.wake();
+    ui.wake(0);
   };
 
   const seekBy = (d) => (v) => seekTo(v, v.currentTime + d, `${d > 0 ? '+' : '−'}${Math.abs(d)}s`);
@@ -1092,17 +1186,29 @@
   const volumeLabel = (v) =>
     v.muted || v.volume === 0 ? '🔇 Muted' : `🔊 ${Math.round(v.volume * 100)}%`;
 
+  let lastAudible = 0.5; // volume to come back to when unmuting from 0
   const toggleMute = (v) => {
+    const unmuting = v.muted;
     setMuted(v, !v.muted);
+    if (unmuting && v.volume === 0) {
+      v.volume = lastAudible;
+      if (volumeOverride !== null) {
+        volumeOverride = lastAudible;
+        saveSettings();
+      }
+    }
     ui.toast(v, volumeLabel(v));
   };
 
+  // Steps from the real volume even while muted. Up unmutes; down keeps the
+  // mute state and only mutes when it reaches 0.
   const changeVolume = (dir) => (v) => {
-    const base = v.muted ? 0 : v.volume;
-    const vol = clamp(Math.round((base + dir * CFG.volumeStep) * 100) / 100, 0, 1);
+    const vol = clamp(Math.round((v.volume + dir * CFG.volumeStep) * 100) / 100, 0, 1);
     volumeOverride = vol;
     v.volume = vol;
-    setMuted(v, vol === 0);
+    if (vol > 0) lastAudible = vol;
+    if (vol === 0) setMuted(v, true);
+    else if (dir > 0) setMuted(v, false);
     saveSettings();
     ui.toast(v, volumeLabel(v));
   };
@@ -1510,6 +1616,8 @@
     );
   };
 
+  let navButton = null; // found by the previous/next check, clicked by its handler
+
   // name → [handler, allow auto-repeat]
   const HANDLERS = {
     togglePlay: [togglePlay, false],
@@ -1517,8 +1625,8 @@
     seekForward: [seekBy(CFG.seek), true],
     // Work without a video too (photo stories and carousels); only taken when
     // Instagram shows a matching button, otherwise the key passes through.
-    previous: [(v) => findNavButton(-1, v)?.click(), true, (v) => !!findNavButton(-1, v), false],
-    next: [(v) => findNavButton(1, v)?.click(), true, (v) => !!findNavButton(1, v), false],
+    previous: [() => navButton?.click(), true, (v) => !!(navButton = findNavButton(-1, v)), false],
+    next: [() => navButton?.click(), true, (v) => !!(navButton = findNavButton(1, v)), false],
     seekBackLong: [seekBy(-CFG.seekLong), true],
     seekForwardLong: [seekBy(CFG.seekLong), true],
     frameBack: [frameStep(-1), true],
@@ -1587,7 +1695,6 @@
       const video = active && !coveredByDialog(active) ? active : null;
       if (action.needsVideo && !video) return;
       if (action.when && !action.when(video)) return; // e.g. Esc with no theater open
-      if (/^Arrow(Left|Right)$/.test(id) && video && inCarousel(video)) return; // slide navigation
 
       block(e);
       consumed.add(keyOf(e));
@@ -1629,18 +1736,25 @@
       applyVolume(current);
       measureFps(current);
       captions.follow(current);
-      ui.wake();
+      ui.wake(0);
     },
     true
   );
   document.addEventListener('pause', (e) => isVideo(e.target) && captions.pause(e.target), true);
   for (const type of ['pause', 'seeked', 'loadedmetadata', 'durationchange']) {
-    document.addEventListener(type, (e) => isVideo(e.target) && ui.wake(), true);
+    document.addEventListener(type, (e) => isVideo(e.target) && ui.wake(0), true);
   }
   // A reused <video> with a new source may have a different frame rate.
   document.addEventListener('emptied', (e) => isVideo(e.target) && fpsOf.delete(e.target), true);
   // Instagram applies its own volume when a reel becomes active; keep ours.
-  document.addEventListener('volumechange', (e) => applyVolume(e.target), true);
+  document.addEventListener(
+    'volumechange',
+    (e) => {
+      applyVolume(e.target);
+      if (e.target === current && current.volume > 0 && !current.muted) lastAudible = current.volume;
+    },
+    true
+  );
 
   // Using Instagram's volume slider hands volume control back to Instagram.
   document.addEventListener(
@@ -1648,11 +1762,11 @@
     (e) => {
       const t = e.target;
       if (
+        volumeOverride !== null &&
         e.isTrusted &&
         t instanceof Element &&
         t.closest('[role="slider"]') &&
-        !t.closest('[role="slider"] [role="button"]') &&
-        volumeOverride !== null
+        !t.closest('[role="slider"] [role="button"]')
       ) {
         volumeOverride = null;
         saveSettings();
@@ -1679,7 +1793,7 @@
   const wakeUi = () => ui.wake();
   document.addEventListener('scroll', wakeUi, { capture: true, passive: true });
   window.addEventListener('resize', wakeUi, { passive: true });
-  document.addEventListener('visibilitychange', wakeUi);
+  document.addEventListener('visibilitychange', () => ui.wake(0));
 
   if (saved.captions) captions.restore();
 })();
