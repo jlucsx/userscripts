@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Instagram Reels Arrow-Key Seek
 // @namespace    https://github.com/jlucsx/userscripts
-// @version      2.6.0
+// @version      2.7.0
 // @description  Custom player for Instagram reels and videos: seek bar, keyboard controls (seek, frame step, speed, volume, mute, fullscreen, theater, PiP) and Ctrl+C to copy the video link, C for on-device auto captions. Press ? to show or hide help.
 // @match        https://www.instagram.com/*
 // @run-at       document-start
@@ -70,9 +70,10 @@
     // recognition. On-device only by default: audio never leaves the computer.
     // Brave and Chrome currently ship on-device models for English.
     // Shift+F sizes, from Instagram's normal player (0) to fullscreen (1): each
-    // step grows the video by that fraction of the gap. 1 = real fullscreen.
-    // Enlarged and fullscreen video is always shown whole (letterboxed, never cropped).
-    theaterSteps: Object.freeze([0.25, 0.5, 0.75, 1]),
+    // step grows the video by that fraction of the gap (1.35×, 1.75×), then
+    // 1 = real fullscreen. Enlarged video is centred in the window and always
+    // shown whole (letterboxed, never cropped).
+    theaterSteps: Object.freeze([0.35, 0.75, 1]),
     captionLang: 'en-US',
     captionsOnDeviceOnly: true,
   });
@@ -722,7 +723,7 @@
     };
 
     // The whole frame, scaled from "fits the player's box" (t = 0) to "fits the
-    // window" (t = 1), moving from the player's centre to the window's centre.
+    // window" (t = 1), centred in the window.
     const layoutTheater = () => {
       const t = CFG.theaterSteps[theaterStep];
       const v = theaterVideo;
@@ -734,8 +735,8 @@
       const k = Math.max(fit(n.width, n.height), lerp(fit(n.width, n.height), fit(innerWidth, innerHeight)));
       const w = Math.max(1, Math.round(vw * k));
       const h = Math.max(1, Math.round(vh * k));
-      const left = Math.round(lerp(n.left + n.width / 2, innerWidth / 2) - w / 2);
-      const top = Math.round(lerp(n.top + n.height / 2, innerHeight / 2) - h / 2);
+      const left = Math.round((innerWidth - w) / 2);
+      const top = Math.round((innerHeight - h) / 2);
       const geom = `${w}|${h}|${left}|${top}`;
       if (geom === theaterGeom) return;
       theaterGeom = geom;
@@ -1036,7 +1037,7 @@
     else enterFullscreen(v);
   };
 
-  // Shift+F: normal (1×) → 1.25× → 1.5× → 1.75× → fullscreen (2×) → normal.
+  // Shift+F: normal (1×) → 1.35× → 1.75× → fullscreen (2×) → normal.
   const theater = (v) => {
     const back = () => {
       ui.closeTheater();
@@ -1056,7 +1057,7 @@
       return;
     }
     ui.setTheater(v, next);
-    ui.toast(v, `Size ${1 + t}×`);
+    ui.toast(v, `Size ${Math.round((1 + t) * 100) / 100}×`);
   };
 
   const closeTheater = (v) => {
@@ -1363,7 +1364,9 @@
       [['fullscreen'], 'fullscreen'],
       [
         ['theater'],
-        `bigger: ${CFG.theaterSteps.map((x) => (x >= 1 ? 'fullscreen' : `${1 + x}×`)).join(' → ')} → normal`,
+        `bigger: ${CFG.theaterSteps
+          .map((x) => (x >= 1 ? 'fullscreen' : `${Math.round((1 + x) * 100) / 100}×`))
+          .join(' → ')} → normal`,
       ],
       [['closeTheater'], 'back to normal size'],
       [['pip'], 'picture-in-picture'],
