@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Instagram Reels Arrow-Key Seek
 // @namespace    https://github.com/jlucsx/userscripts
-// @version      2.7.0
-// @description  Custom player for Instagram reels and videos: seek bar, keyboard controls (seek, frame step, speed, volume, mute, fullscreen, theater, PiP) and Ctrl+C to copy the video link, C for on-device auto captions. Press ? to show or hide help.
+// @version      2.8.0
+// @description  Custom player for Instagram reels and videos: seek bar, keyboard controls (seek, previous/next story or slide, frame step, speed, volume, mute, fullscreen, theater, PiP) and Ctrl+C to copy the video link, C for on-device auto captions. Press ? to show or hide help.
 // @match        https://www.instagram.com/*
 // @run-at       document-start
 // @noframes
@@ -31,8 +31,8 @@
     togglePlay: ['Space', 'k'],
     seekBack: ['ArrowLeft'],
     seekForward: ['ArrowRight'],
-    seekBackFine: ['S-ArrowLeft'],
-    seekForwardFine: ['S-ArrowRight'],
+    previous: ['S-ArrowLeft'], // previous story / carousel slide (Instagram's own button)
+    next: ['S-ArrowRight'], // next story / carousel slide
     seekBackLong: ['j'],
     seekForwardLong: ['l'],
     frameBack: ['Comma'],
@@ -59,7 +59,6 @@
 
   const CFG = Object.freeze({
     seek: 5,
-    seekFine: 1,
     seekLong: 10,
     fallbackFps: 30, // frame step until the real frame rate is measured
     volumeStep: 0.05,
@@ -96,14 +95,43 @@
     return h ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
   };
 
-  // How much of an element is inside the viewport.
+  // Videos are also watched by an IntersectionObserver, which accounts for
+  // clipping by overflow containers: a carousel slide that has slid aside is
+  // still inside the viewport geometrically, but nobody can see it.
+  const clipRatio = new WeakMap();
+  let onClipChange = () => {};
+  const clipObserver = new IntersectionObserver(
+    (entries) => {
+      for (const en of entries) {
+        if (!en.target.isConnected) {
+          clipObserver.unobserve(en.target);
+          clipRatio.delete(en.target);
+          continue;
+        }
+        clipRatio.set(en.target, en.isIntersecting ? en.intersectionRatio : 0);
+      }
+      onClipChange();
+    },
+    { threshold: Array.from({ length: 21 }, (_, i) => i / 20) }
+  );
+
+  // How much of an element is actually on screen.
   const visibility = (el) => {
     const r = el.getBoundingClientRect();
     const total = r.width * r.height;
     if (!total) return { area: 0, ratio: 0, r };
     const w = Math.max(0, Math.min(r.right, innerWidth) - Math.max(r.left, 0));
     const h = Math.max(0, Math.min(r.bottom, innerHeight) - Math.max(r.top, 0));
-    return { area: w * h, ratio: (w * h) / total, r };
+    let ratio = (w * h) / total;
+    if (el instanceof HTMLVideoElement) {
+      if (!clipRatio.has(el)) {
+        clipRatio.set(el, undefined); // until the observer's first report
+        clipObserver.observe(el);
+      }
+      const seen = clipRatio.get(el);
+      if (seen !== undefined && seen < ratio) ratio = seen;
+    }
+    return { area: total * ratio, ratio, r };
   };
 
   const overlapArea = (a, b) => {
@@ -253,6 +281,54 @@
     // /reels/<code>/, /reel/<code>/, /p/<code>/ and post modals: Instagram
     // keeps the URL on the reel being shown.
     return canonicalLink(location.pathname);
+  };
+
+  // Instagram's own previous/next buttons (stories, carousels). Matched by
+  // aria-label (English and Portuguese UI); the one nearest what you're
+  // watching wins, searched inside the post when there is one so the
+  // stories tray at the top of the feed is never picked by mistake.
+  const NAV_LABELS = {
+    [1]: /^(next|avançar|próximo|próxima|seguinte)$/i,
+    [-1]: /^(previous|go back|back|voltar|anterior)$/i,
+  };
+
+  const mostVisibleArticle = () => {
+    let best = null;
+    let bestArea = 0;
+    for (const a of document.querySelectorAll('article')) {
+      const { area } = visibility(a);
+      if (area > bestArea) {
+        bestArea = area;
+        best = a;
+      }
+    }
+    return best;
+  };
+
+  const findNavButton = (dir, video) => {
+    const re = NAV_LABELS[dir];
+    const scope = video?.closest('article') || (video ? null : mostVisibleArticle()) || document;
+    const ref = (video || (scope !== document ? scope : null))?.getBoundingClientRect();
+    const rx = ref ? ref.left + ref.width / 2 : innerWidth / 2;
+    const ry = ref ? ref.top + ref.height / 2 : innerHeight / 2;
+    let best = null;
+    let bestDist = Infinity;
+    for (const el of scope.querySelectorAll('button, [role="button"]')) {
+      const label = (
+        el.getAttribute('aria-label') ||
+        el.querySelector('svg[aria-label]')?.getAttribute('aria-label') ||
+        ''
+      ).trim();
+      if (!re.test(label)) continue;
+      const r = el.getBoundingClientRect();
+      if (!r.width || r.bottom < 0 || r.top > innerHeight || r.right < 0 || r.left > innerWidth) continue;
+      const dist = Math.hypot(r.left + r.width / 2 - rx, r.top + r.height / 2 - ry);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = el;
+      }
+    }
+    return best;
   };
 
   // ───────────────────────── frame rate ─────────────────────────
@@ -650,11 +726,38 @@
       buf.style.transform = `scaleX(${clamp(end / v.duration, 0, 1)})`;
     };
 
+    // Carousel slides animate sideways. Show the bar only once the video's slide
+    // is fully in view and has stopped moving, so it never flashes or slides
+    // across the post while slides change. (Vertical page scrolling doesn't count.)
+    let settleVideo = null;
+    let settleX = NaN;
+    let settledAt = 0;
+    const slideSettled = (v, r) => {
+      if (!inCarousel(v)) return true;
+      const seen = clipRatio.get(v);
+      if (seen === undefined || seen < 0.9) {
+        settleVideo = null;
+        return false;
+      }
+      const now = performance.now();
+      if (v !== settleVideo || Math.abs(r.left - settleX) > 0.5) {
+        settleVideo = v;
+        settleX = r.left;
+        settledAt = now;
+      }
+      if (now - settledAt < 150) {
+        wake(200); // keep checking until it settles
+        return false;
+      }
+      return true;
+    };
+
     const drawBar = () => {
       const v = dragVideo || target;
       if (!v || covered || document.fullscreenElement || !hasDuration(v)) return hide();
       const { r, watchable } = frameOf(v);
       if (!watchable) return hide();
+      if (!dragging && !(theaterOn() && v === theaterVideo) && !slideSettled(v, r)) return hide();
 
       const bottom = Math.min(r.bottom, innerHeight);
       const geom = `${r.left}|${bottom}|${r.width}`;
@@ -1353,7 +1456,7 @@
     const rows = [
       [['togglePlay'], 'play · pause'],
       [['seekBack', 'seekForward'], `seek ${CFG.seek}s`],
-      [['seekBackFine', 'seekForwardFine'], `seek ${CFG.seekFine}s`],
+      [['previous', 'next'], 'previous · next story / slide'],
       [['seekBackLong', 'seekForwardLong'], `seek ${CFG.seekLong}s`],
       [['frameBack', 'frameForward'], 'frame step'],
       [['jumpToPercent'], 'jump to 0–90%'],
@@ -1412,8 +1515,10 @@
     togglePlay: [togglePlay, false],
     seekBack: [seekBy(-CFG.seek), true],
     seekForward: [seekBy(CFG.seek), true],
-    seekBackFine: [seekBy(-CFG.seekFine), true],
-    seekForwardFine: [seekBy(CFG.seekFine), true],
+    // Work without a video too (photo stories and carousels); only taken when
+    // Instagram shows a matching button, otherwise the key passes through.
+    previous: [(v) => findNavButton(-1, v)?.click(), true, (v) => !!findNavButton(-1, v), false],
+    next: [(v) => findNavButton(1, v)?.click(), true, (v) => !!findNavButton(1, v), false],
     seekBackLong: [seekBy(-CFG.seekLong), true],
     seekForwardLong: [seekBy(CFG.seekLong), true],
     frameBack: [frameStep(-1), true],
@@ -1434,16 +1539,18 @@
     help: [() => ui.toggleHelp(buildHelp()), false],
   };
 
+  onClipChange = () => ui.wake(); // a video slid in or out: re-pick and redraw
   ui.hooks.canvasClick = togglePlay;
   ui.hooks.closed = (v) => ui.toast(v, 'Normal size');
 
   const ACTIONS = new Map();
-  const bind = (id, run, repeat, name, when = null) => {
+  // [run, allow auto-repeat, when(video) → take the key?, needs a video (default yes)]
+  const bind = (id, run, repeat, name, when = null, needsVideo = true) => {
     if (ACTIONS.has(id)) console.warn(`[Instagram Reels player] "${id}" is bound twice; using ${name}`);
-    ACTIONS.set(id, { run, repeat, when });
+    ACTIONS.set(id, { run, repeat, when, needsVideo });
   };
-  for (const [name, [run, repeat, when]] of Object.entries(HANDLERS)) {
-    for (const id of KEYS[name] || []) bind(id, run, repeat, name, when);
+  for (const [name, [run, repeat, when, needsVideo]] of Object.entries(HANDLERS)) {
+    for (const id of KEYS[name] || []) bind(id, run, repeat, name, when, needsVideo !== false);
   }
   (KEYS.jumpToPercent || []).forEach((id, n) =>
     bind(
@@ -1474,12 +1581,13 @@
       const id = keyId(e);
       const action = ACTIONS.get(id);
       if (!action) return;
-      if (action.when && !action.when()) return; // e.g. Esc with no theater open
       if (id === 'C-c' && hasTextSelection()) return; // normal copy
 
-      const video = getActiveVideo();
-      if (!video || coveredByDialog(video)) return;
-      if (/(^|-)Arrow(Left|Right)$/.test(id) && inCarousel(video)) return; // slide navigation
+      const active = getActiveVideo();
+      const video = active && !coveredByDialog(active) ? active : null;
+      if (action.needsVideo && !video) return;
+      if (action.when && !action.when(video)) return; // e.g. Esc with no theater open
+      if (/^Arrow(Left|Right)$/.test(id) && video && inCarousel(video)) return; // slide navigation
 
       block(e);
       consumed.add(keyOf(e));
