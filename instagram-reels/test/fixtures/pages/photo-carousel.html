@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Post • Instagram</title><link rel="stylesheet" href="/static/ig.css">
+<style>
+  .set { position: relative; width: 400px; height: 500px; }
+  .set [role="presentation"] { width: 400px; height: 500px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+  .set ul { display: flex; width: max-content; margin: 0; padding: 0; list-style: none; }
+  .set li { position: relative; flex: none; width: 400px; height: 500px; }
+  .set .clip { width: 400px; height: 500px; overflow: hidden; }
+  .set img, .set video { display: block; width: 400px; height: 500px; object-fit: cover; }
+  .set .layer { position: absolute; inset: 0; }
+  .set button { position: absolute; top: 234px; z-index: 2; width: 32px; height: 32px; }
+  #prev { left: 8px; }
+  #next { right: 8px; }
+</style>
+</head>
+<body>
+<div id="topbar"><input id="search" placeholder="Search"><p id="selectable">someuser</p></div>
+<main class="single">
+  <!-- Like Instagram: every slide stays in the page, side by side and on screen;
+       the frame scrolls and clips the others. Clicks land on a layer over each photo. -->
+  <div class="set">
+    <div role="presentation">
+      <ul>
+        <li><div class="clip"><img src="https://instagram.ftest-1.fna.fbcdn.net/v/photo.jpg?slide=1" alt="slide 1"></div><div class="layer"></div></li>
+        <li><div class="clip"><img src="https://instagram.ftest-1.fna.fbcdn.net/v/photo.jpg?slide=2" alt="slide 2"></div><div class="layer"></div></li>
+        <li><div class="clip"><video src="https://instagram.ftest-1.fna.fbcdn.net/v/video30.webm?slide=3" muted playsinline preload="auto" crossorigin="anonymous"></video></div></li>
+        <li><div class="clip"><img src="https://instagram.ftest-1.fna.fbcdn.net/v/photo.jpg?slide=4" alt="slide 4"></div><div class="layer"></div></li>
+      </ul>
+    </div>
+    <button id="prev" aria-label="Go back">‹</button>
+    <button id="next" aria-label="Next">›</button>
+  </div>
+</main>
+<script src="/static/ig.js"></script>
+<script>
+  // Next / Go back scroll the frame one slide, like Instagram (without the animation).
+  const frame = document.querySelector('[role="presentation"]');
+  const go = (d) => frame.scrollTo({ left: frame.scrollLeft + 400 * d, behavior: 'instant' });
+  document.getElementById('prev').addEventListener('click', () => go(-1));
+  document.getElementById('next').addEventListener('click', () => go(1));
+</script>
+</body>
+</html>

@@ -1,0 +1,39 @@
+/* Just enough of Instagram's layout for the userscript's geometry checks. */
+* { box-sizing: border-box; }
+html, body { margin: 0; background: #000; color: #eee; font: 14px/1.4 system-ui, sans-serif; }
+#topbar { position: fixed; top: 0; left: 0; z-index: 5; display: flex; gap: 8px; align-items: center; padding: 8px; }
+#topbar input { width: 160px; }
+#selectable { margin: 0; color: #ccc; }
+video { display: block; background: #111; }
+.dialog { position: fixed; inset: 0; z-index: 10; background: rgba(0, 0, 0, .6); display: flex; align-items: center; justify-content: center; }
+
+/* Reels: a vertical snap scroller, one reel per screen. */
+#scroller { position: fixed; inset: 0; overflow-y: auto; scroll-snap-type: y mandatory; }
+.reel { height: 100vh; display: flex; align-items: center; justify-content: center; scroll-snap-align: start; }
+.frame { position: relative; width: 360px; height: 640px; }
+.frame video { width: 360px; height: 640px; }
+[role="slider"] { position: absolute; top: 12px; right: 12px; width: 32px; height: 72px; }
+[role="slider"] [role="button"] { width: 32px; height: 32px; border-radius: 50%; background: #333; cursor: pointer; }
+
+/* Feed: one post per screen. */
+.feed { width: 480px; margin: 0 auto; padding-top: 80px; padding-bottom: 1600px; }
+article { min-height: 1000px; margin-bottom: 40px; border-bottom: 1px solid #333; }
+article header { height: 40px; display: flex; gap: 12px; align-items: center; }
+article a { color: #8af; }
+.carousel { position: relative; width: 400px; height: 500px; overflow: hidden; }
+.carousel ul { display: flex; margin: 0; padding: 0; list-style: none; }
+.carousel li { flex: 0 0 400px; width: 400px; height: 500px; }
+.carousel img, .carousel video { width: 400px; height: 500px; object-fit: cover; }
+.carousel button { position: absolute; top: 234px; width: 32px; height: 32px; z-index: 2; }
+.carousel button[aria-label="Go back"] { left: 8px; }
+.carousel button[aria-label="Next"] { right: 8px; }
+.photo { width: 470px; height: 470px; display: block; }
+#tray { position: fixed; top: 0; right: 0; z-index: 5; padding: 8px; }
+
+/* Post page and stories: one centred item. */
+.single { display: flex; justify-content: center; padding-top: 80px; }
+.story { position: relative; width: 360px; height: 640px; margin: 80px auto 0; }
+.story img { width: 360px; height: 640px; object-fit: cover; display: block; }
+.story .nav { position: absolute; top: 304px; width: 32px; height: 32px; }
+.story .prev { left: -48px; }
+.story .next { right: -48px; }

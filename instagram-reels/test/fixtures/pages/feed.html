@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Instagram</title><link rel="stylesheet" href="/static/ig.css"></head>
+<body>
+<div id="topbar"><input id="search" placeholder="Search"><p id="selectable">Suggested for you</p></div>
+<div id="tray"><button id="tray-next" aria-label="Next">›</button></div>
+<main class="feed">
+  <article id="post-video">
+    <header><a href="/someuser/">someuser</a><a href="/someuser/p/FEEDVID1/?img_index=1&amp;utm_source=ig">3d</a></header>
+    <div class="frame">
+      <video id="fv" data-autoplay src="https://instagram.ftest-1.fna.fbcdn.net/v/video30.webm?post=feed" muted playsinline preload="auto" crossorigin="anonymous"></video>
+      <div role="slider" aria-label="Volume"><div role="button" tabindex="0"><svg aria-label="Audio is muted" width="16" height="16"></svg></div></div>
+    </div>
+  </article>
+  <article id="post-carousel">
+    <header><a href="/carouseluser/">carouseluser</a><a href="/p/CAROUSEL1/">1d</a></header>
+    <div class="carousel">
+      <ul>
+        <li><img src="https://instagram.ftest-1.fna.fbcdn.net/v/photo.jpg?slide=1" alt="slide 1"></li>
+        <li><img src="https://instagram.ftest-1.fna.fbcdn.net/v/photo.jpg?slide=2" alt="slide 2"></li>
+        <li><video id="cv" data-autoplay src="https://instagram.ftest-1.fna.fbcdn.net/v/video30.webm?slide=3" muted playsinline loop preload="auto" crossorigin="anonymous"></video></li>
+      </ul>
+      <button aria-label="Go back" data-dir="prev">‹</button>
+      <button aria-label="Next" data-dir="next">›</button>
+    </div>
+  </article>
+  <article id="post-photo">
+    <header><a href="/otheruser/">otheruser</a><a href="/otheruser/p/PHOTO1/">5h</a></header>
+    <img class="photo" src="https://instagram.ftest-1.fna.fbcdn.net/v/photo.jpg?post=photo" alt="photo">
+  </article>
+</main>
+<script src="/static/ig.js"></script>
+</body>
+</html>
