@@ -42,7 +42,7 @@ Open the raw `.user.js` file with Violentmonkey installed, or create a new scrip
 
 ### Development
 
-The `.user.js` file is generated: the source is TypeScript in [`instagram-reels/src/`](instagram-reels/src/) (layout and rules in [`ARCHITECTURE.md`](instagram-reels/ARCHITECTURE.md)). Requires Node.js. Quick start, including trying changes live in the browser: [`instagram-reels/README.md`](instagram-reels/README.md).
+The `.user.js` file is generated: the source is TypeScript in [`instagram-reels/src/`](instagram-reels/src/) (layout and rules in [`docs/instagram-reels/architecture.md`](docs/instagram-reels/architecture.md); checks on the real site in [`real-site-checks.md`](docs/instagram-reels/real-site-checks.md)). Requires Node.js. Quick start, including trying changes live in the browser: [`instagram-reels/README.md`](instagram-reels/README.md).
 
 ```sh
 npm install

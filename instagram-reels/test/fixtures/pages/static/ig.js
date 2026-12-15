@@ -61,13 +61,14 @@
   );
   for (const r of document.querySelectorAll('.reel[data-code]')) reels.observe(r);
 
-  // Carousels: slide the list; the arrows are hidden at either end.
+  // Carousels: scroll the frame one slide, like Instagram (without the
+  // animation); the arrows are hidden at either end.
   for (const c of document.querySelectorAll('.carousel')) {
-    const ul = c.querySelector('ul');
-    const n = ul.children.length;
+    const frame = c.querySelector('[role="presentation"]');
+    const n = frame.querySelector('ul').children.length;
     let i = 0;
     const show = () => {
-      ul.style.transform = `translateX(${-400 * i}px)`;
+      frame.scrollTo({ left: 400 * i, behavior: 'instant' });
       c.querySelector('[data-dir="prev"]').style.display = i > 0 ? '' : 'none';
       c.querySelector('[data-dir="next"]').style.display = i < n - 1 ? '' : 'none';
       c.dataset.index = String(i);

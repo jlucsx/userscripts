@@ -1,11 +1,13 @@
 // ==UserScript==
 // @name         Instagram Reels Arrow-Key Seek
 // @namespace    https://github.com/jlucsx/userscripts
-// @version      2.10.0
+// @version      2.10.1
 // @description  Custom player for Instagram reels and videos: seek bar, keyboard controls (seek, previous/next story or slide, frame step, speed, volume, mute, fullscreen, theater, PiP) and Ctrl+C to copy the video link, C for on-device auto captions. Plays the music attached to photo posts, like the app. Press ? to show or hide help.
 // @match        https://www.instagram.com/*
 // @run-at       document-start
 // @noframes
+// @downloadURL  https://raw.githubusercontent.com/jlucsx/userscripts/main/instagram-reels-arrow-key-seek.user.js
+// @updateURL    https://raw.githubusercontent.com/jlucsx/userscripts/main/instagram-reels-arrow-key-seek.user.js
 // @grant        none
 // ==/UserScript==
 

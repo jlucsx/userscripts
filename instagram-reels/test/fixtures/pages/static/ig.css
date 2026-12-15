@@ -20,8 +20,9 @@ video { display: block; background: #111; }
 article { min-height: 1000px; margin-bottom: 40px; border-bottom: 1px solid #333; }
 article header { height: 40px; display: flex; gap: 12px; align-items: center; }
 article a { color: #8af; }
-.carousel { position: relative; width: 400px; height: 500px; overflow: hidden; }
-.carousel ul { display: flex; margin: 0; padding: 0; list-style: none; }
+.carousel { position: relative; width: 400px; height: 500px; }
+.carousel [role="presentation"] { width: 400px; height: 500px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+.carousel ul { display: flex; width: max-content; margin: 0; padding: 0; list-style: none; }
 .carousel li { flex: 0 0 400px; width: 400px; height: 500px; }
 .carousel img, .carousel video { width: 400px; height: 500px; object-fit: cover; }
 .carousel button { position: absolute; top: 234px; width: 32px; height: 32px; z-index: 2; }

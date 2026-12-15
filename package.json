@@ -9,8 +9,9 @@
     "typecheck": "tsc -p tsconfig.json && tsc -p instagram-reels/test/tsconfig.json",
     "check:size": "node scripts/check-size.mjs instagram-reels/src",
     "check": "npm run typecheck && npm run check:size",
-    "test": "npm run build && playwright test",
-    "release": "npm run check && npm run build && playwright test"
+    "test": "playwright test",
+    "release": "npm run check && playwright test && npm run check:version",
+    "check:version": "node scripts/check-version.mjs"
   },
   "devDependencies": {
     "@playwright/test": "1.65.1",

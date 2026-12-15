@@ -1,5 +1,10 @@
 # Instagram Reels player: source layout
 
+Paths in this document are relative to [`instagram-reels/`](../../instagram-reels/),
+except `scripts/`, which is at the repo root. How to build and try changes:
+[`instagram-reels/README.md`](../../instagram-reels/README.md). Checks to run
+on the real site: [`real-site-checks.md`](real-site-checks.md).
+
 The userscript is written as TypeScript modules in `src/` and bundled by
 `scripts/build.mjs` (esbuild) into one minified IIFE at the repo root,
 `instagram-reels-arrow-key-seek.user.js`, which is the file Violentmonkey
@@ -10,7 +15,22 @@ npm run check     # tsc (strict) + size limits: 300 lines/file, 30 lines/functio
 npm run build     # release build (minified) → ../instagram-reels-arrow-key-seek.user.js
 npm run watch     # readable build in dist-dev/ on every save
 npm test          # build, then headless Chromium tests (baseline v2.9.0 and the build)
+npm run release   # check + test + version check: run before committing the .user.js
 ```
+
+The tests build the script themselves (in Playwright's global setup), so
+`npx playwright test` never runs an old build either.
+
+## Releasing
+
+Violentmonkey updates installed copies from the raw file on `main`
+(`@updateURL` / `@downloadURL` in `src/header.txt`), and only when
+`@version` is higher than the installed one. So any change to the built
+file needs a version bump in `src/header.txt`: `npm run release` fails
+(`scripts/check-version.mjs`) when the build differs from the published
+copy (`origin/main`, or the last commit without a remote) but the version
+isn't higher. Commits that only touch tests or docs build the same file and
+need no bump.
 
 ## Rules
 
@@ -110,4 +130,4 @@ the app, with a small credit/mute pill on the photo.
 - Lookups wait until a photo has stayed in view for 300 ms, time out after
   10 s, and back off on 429/5xx/network errors (1 min) and 401/403 (5 min).
   An audio URL that fails (they expire) is dropped and looked up again later.
-- Tests: `test/music.spec.ts` (release build only).
+- Tests: `test/music/*.spec.ts` (release build only).

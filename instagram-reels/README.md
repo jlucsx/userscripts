@@ -1,6 +1,6 @@
 # Instagram Reels Arrow-Key Seek: source
 
-The TypeScript source of [`instagram-reels-arrow-key-seek.user.js`](../instagram-reels-arrow-key-seek.user.js). What the script does and its keys are in the [main README](../README.md). How the code is laid out, and its rules, are in [`ARCHITECTURE.md`](ARCHITECTURE.md).
+The TypeScript source of [`instagram-reels-arrow-key-seek.user.js`](../instagram-reels-arrow-key-seek.user.js). What the script does and its keys are in the [main README](../README.md). How the code is laid out, and its rules, are in [`docs/instagram-reels/architecture.md`](../docs/instagram-reels/architecture.md); what to check on the real site before a release is in [`real-site-checks.md`](../docs/instagram-reels/real-site-checks.md).
 
 ## Quick start
 

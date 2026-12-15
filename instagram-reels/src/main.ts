@@ -1,5 +1,5 @@
 // Entry point: one instance per page, then the same start-up order as the
-// original single-file script (see ARCHITECTURE.md).
+// original single-file script (see docs/instagram-reels/architecture.md).
 
 import { installCopyHandler } from './actions/clipboard';
 import { togglePlay } from './actions/playback';

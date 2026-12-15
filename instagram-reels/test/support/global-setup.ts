@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, renameSync } from 'node:fs';
 import path from 'node:path';
-import { MEDIA_DIR } from './paths';
+import { MEDIA_DIR, REPO_ROOT } from './paths';
 
 // Generated once with ffmpeg (WebM/VP9 + Opus: Playwright's Chromium has no
 // H.264/AAC). The folder is gitignored; delete it to regenerate.
@@ -21,7 +21,15 @@ const MEDIA: Record<string, string[]> = {
   'music.webm': ['-f', 'lavfi', '-i', 'sine=frequency=660:duration=8', '-c:a', 'libopus', '-b:a', '48k'],
 };
 
+// The tests load the built userscript: build it first, so however the tests
+// are started (npm test, npx playwright test, an editor) they never run an
+// old build.
+const build = (): void => {
+  execFileSync(process.execPath, [path.join(REPO_ROOT, 'scripts/build.mjs')], { stdio: 'inherit' });
+};
+
 export default function globalSetup(): void {
+  build();
   mkdirSync(MEDIA_DIR, { recursive: true });
   for (const [name, args] of Object.entries(MEDIA)) {
     const out = path.join(MEDIA_DIR, name);
