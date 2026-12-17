@@ -112,7 +112,9 @@ the app, with a small credit/mute pill on the photo.
 - Space/K, M and Shift+↑/↓ act on the music while it is the active media,
   and a plain click on the photo plays/pauses it (matched by position:
   Instagram puts a transparent layer over photos; controls on top keep
-  their clicks).
+  their clicks). A middle click on the photo hides the pill, or brings it
+  back, for that post until the page reloads (`hiddenPills`), and drops the
+  press's default (autoscroll, or opening a link around the photo).
 - Carousels: Instagram keeps the slides beside the one shown in the page,
   side by side and on screen; only the carousel's frame (a scrolling,
   clipping box) hides them. `music/shown.ts` cuts a photo's box by every

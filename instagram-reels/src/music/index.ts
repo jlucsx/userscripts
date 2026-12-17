@@ -7,7 +7,7 @@ import { togglePlay } from '../actions/playback';
 import type { Ctx, MusicApi, MusicTarget } from '../types';
 import { isVideo } from '../util';
 import { requestSong } from './api';
-import { isPhotoClick } from './click';
+import { LEFT, MIDDLE, isPhotoPress } from './click';
 import { muteMusic, stepMusicVolume } from './controls';
 import { hidePill, placePill, showPill } from './overlay';
 import { findActivePhoto, stillInView } from './photo';
@@ -102,7 +102,21 @@ const onClick = (c: Ctx, m: MusicState, e: MouseEvent): void => {
     return;
   }
   const t = target(c, m);
-  if (t && isPhotoClick(e, t)) togglePlayback(c, m, t);
+  if (t && isPhotoPress(e, t, LEFT)) togglePlayback(c, m, t);
+};
+
+// A middle click on the photo hides its song's pill, or brings it back: for
+// that post (every slide of a carousel) until the page reloads. The music
+// keeps playing. The press's own default (autoscroll, or opening a link
+// around the photo in a new tab) is dropped.
+const onMiddleClick = (c: Ctx, m: MusicState, e: MouseEvent): void => {
+  if (e.button !== MIDDLE) return;
+  const t = target(c, m);
+  if (!t || !m.code || !m.song || !isPhotoPress(e, t, MIDDLE)) return;
+  e.preventDefault();
+  if (e.type !== 'auxclick') return;
+  if (!m.hiddenPills.delete(m.code)) m.hiddenPills.add(m.code);
+  showPill(m, m.song, () => pillClick(c, m));
 };
 
 // A click, tap or key may open or change a post; it also lets sound start
@@ -124,6 +138,7 @@ const install = (c: Ctx, m: MusicState): void => {
   const now = () => schedule(c, m, 0);
   const move = () => onMove(c, m);
   const gesture = (e: Event) => onGesture(c, m, e);
+  const middle = (e: MouseEvent) => onMiddleClick(c, m, e);
   document.addEventListener('scroll', move, { capture: true, passive: true });
   window.addEventListener('resize', move, { passive: true });
   document.addEventListener('visibilitychange', now);
@@ -132,6 +147,8 @@ const install = (c: Ctx, m: MusicState): void => {
   document.addEventListener('pointerdown', gesture, { capture: true, passive: true });
   document.addEventListener('click', gesture, { capture: true, passive: true });
   document.addEventListener('keydown', gesture, { capture: true, passive: true });
+  document.addEventListener('mousedown', middle, true);
+  document.addEventListener('auxclick', middle, true);
   schedule(c, m, 500);
 };
 

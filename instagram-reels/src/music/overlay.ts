@@ -87,7 +87,8 @@ export const showPill = (m: MusicState, song: Song, onClick: () => void): void =
     els.label.textContent = text;
     els.pill.title = text;
   }
-  els.pill.style.display = document.fullscreenElement ? 'none' : 'flex';
+  const hidden = document.fullscreenElement || (m.code && m.hiddenPills.has(m.code));
+  els.pill.style.display = hidden ? 'none' : 'flex';
   renderPill(m);
   placePill(m);
 };

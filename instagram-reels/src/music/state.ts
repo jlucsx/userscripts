@@ -26,6 +26,7 @@ export interface MusicState {
   audio: HTMLAudioElement | null; // created on first use
   els: MusicEls | null; // the credit/mute pill, built on first use
   songs: Map<string, Song | null>; // shortcode → song (null: no music)
+  hiddenPills: Set<string>; // shortcodes whose pill a middle click hid (until a reload)
   pending: Set<string>; // shortcodes being looked up
   retryAt: number; // after a failed lookup, wait until then
   appId: string | null;
@@ -49,6 +50,7 @@ export const createMusicState = (prefs: { muted: boolean; volume: number }): Mus
   audio: null,
   els: null,
   songs: new Map(),
+  hiddenPills: new Set(),
   pending: new Set(),
   retryAt: 0,
   appId: null,

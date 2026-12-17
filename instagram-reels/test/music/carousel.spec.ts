@@ -103,3 +103,24 @@ test('feed carousel: clicks play/pause on every photo slide; the video slide kee
   expect((await ig.videoState(page, '#cv')).paused).toBe(true);
   expect((await music(page)).audio!.paused).toBe(true);
 });
+
+test('feed: a middle click hides the pill for that post only, on every slide and after scrolling back', async ({ page }) => {
+  await mockApi(page, { CAROUSEL1: 'song', PHOTO1: 'song' });
+  await ig.open(page, ig.FEED_URL, '#fv');
+  await ig.scrollFeedTo(page, '#post-carousel');
+  await expect.poll(() => playing(page)).toBe(true);
+  await expect.poll(() => pillShown(page)).toBe(true);
+  const f = await rectOf(page, '#post-carousel .carousel');
+  await page.mouse.click(f.left + f.width / 2, f.top + f.height / 2, { button: 'middle' });
+  await expect.poll(() => pillShown(page)).toBe(false);
+  await page.click('#post-carousel [data-dir="next"]'); // slide 2, same post
+  await page.waitForTimeout(1200);
+  expect(await pillShown(page)).toBe(false);
+  expect(await playing(page)).toBe(true);
+  await ig.scrollFeedTo(page, '#post-photo'); // another post: its pill shows
+  await expect.poll(() => pillShown(page)).toBe(true);
+  await ig.scrollFeedTo(page, '#post-carousel');
+  await page.waitForTimeout(1200);
+  expect(await playing(page)).toBe(true);
+  expect(await pillShown(page)).toBe(false);
+});

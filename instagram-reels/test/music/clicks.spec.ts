@@ -2,7 +2,13 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from '../support/fixture';
 import * as ig from '../support/ig';
-import { PHOTO_URL, mockApi, music, musicSetup, pillCenter, playing } from '../support/music';
+import { PHOTO_URL, mockApi, music, musicSetup, pillCenter, pillShown, playing } from '../support/music';
+
+declare global {
+  interface Window {
+    __auxPrevented: boolean[];
+  }
+}
 
 test.beforeEach(musicSetup);
 
@@ -59,6 +65,32 @@ test('clicks on controls over the photo, with modifier keys, or on the pill leav
   const { x, y } = await pillCenter(page); // the pill mutes; it doesn't pause
   await page.mouse.click(x, y);
   await ig.expectToast(page, '🔇 Muted');
+  expect((await music(page)).audio!.paused).toBe(false);
+});
+
+test('a middle click on the photo hides the pill, another brings it back; the music plays on', async ({ page }) => {
+  await mockApi(page, { PHOTOM1: 'song' });
+  await page.goto(PHOTO_URL);
+  await expect.poll(() => playing(page)).toBe(true);
+  await expect.poll(() => pillShown(page)).toBe(true);
+  await page.evaluate(() => {
+    window.__auxPrevented = [];
+    window.addEventListener('auxclick', (e) => window.__auxPrevented.push(e.defaultPrevented));
+  });
+  await ig.clearToasts(page);
+  const { x, y } = await photoPoint(page, 0.5, 0.5);
+  await page.mouse.click(x, y, { button: 'middle' });
+  await expect.poll(() => pillShown(page)).toBe(false);
+  await page.waitForTimeout(1200); // the next scans keep it hidden
+  expect(await pillShown(page)).toBe(false);
+  expect((await music(page)).audio!.paused).toBe(false);
+  expect(await ig.toasts(page)).toEqual([]);
+  await page.click('#tags', { button: 'middle' }); // a control over the photo keeps its middle click
+  await page.waitForTimeout(300);
+  expect(await pillShown(page)).toBe(false);
+  expect(await page.evaluate(() => window.__auxPrevented)).toEqual([true, false]);
+  await page.mouse.click(x, y, { button: 'middle' });
+  await expect.poll(() => pillShown(page)).toBe(true);
   expect((await music(page)).audio!.paused).toBe(false);
 });
 

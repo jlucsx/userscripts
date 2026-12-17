@@ -31,6 +31,7 @@ Links to posts can go dead; any post of the same kind works.
 **Photo music**
 - The pill appears 12 px in from the photo's top-left corner, with the song's credit, and the clip loops.
 - Clicking the photo plays and pauses (toast "❚❚ Pause" / "▶ Play"). Clicking the pill mutes.
+- Middle-clicking the photo hides the pill and the music keeps playing; a second middle click brings it back. Nothing opens in a new tab.
 - Space/K, M and Shift+Up/Down act on the music.
 - Switching to another tab and back resumes where it was.
 - In a carousel: the pill stays in the frame's corner on every photo slide, clicks work on every photo, and a video slide stops the music and shows the video player instead.
